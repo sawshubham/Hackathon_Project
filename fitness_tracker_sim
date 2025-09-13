@@ -1,0 +1,72 @@
+function metrics = fitness_tracker_sim(init_lat, init_lon, weight_kg, duration_s, fs, profileType)
+rng('shuffle'); 
+dt = 1/fs;
+N = duration_s*fs;
+t = (0:N-1)'*dt;
+
+switch profileType
+    case 'walk'
+        speed = 1.2 + 0.3*sin(2*pi*t/150) + 0.2*randn(N,1);
+    case 'jog'
+        speed = 2.5 + 0.6*sin(2*pi*t/120) + 0.4*randn(N,1);
+    case 'hike'
+        speed = 1.5 + 0.5*sin(2*pi*t/180) + 0.2*randn(N,1);
+    case 'shortwalk'
+        speed = 1 + 0.2*sin(2*pi*t/90) + 0.1*randn(N,1);
+    case 'runstairs'
+        speed = 2.2 + 0.8*sin(2*pi*t/80) + 0.3*randn(N,1);
+    otherwise
+        error('Unknown profileType')
+end
+speed = max(speed,0);
+
+heading = cumsum(0.002*randn(N,1)) + 0.6*sin(2*pi*t/300);
+vert_acc = 9.81*ones(N,1) + 0.6*sin(2*pi*t*2).*(rand(N,1)>0.7) + 0.4*randn(N,1);
+
+alt = 50 + 0.1*sin(2*pi*t/200) + 0.02*randn(N,1);
+if strcmp(profileType,'hike') || strcmp(profileType,'runstairs')
+    for k = round(0.6*N):round(0.7*N)
+        alt(k:end) = alt(k:end)+0.15;
+    end
+end
+
+R = 6371000;
+dx = speed.*cos(heading)*dt; dy = speed.*sin(heading)*dt;
+x = cumsum(dx); y = cumsum(dy);
+lat = init_lat + rad2deg(y./R);
+lon = init_lon + rad2deg(x./(R*cos(deg2rad(init_lat))));
+
+vert_acc_detrend = vert_acc - movmedian(vert_acc, round(fs*1.0));
+[~,locs] = findpeaks(vert_acc_detrend,'MinPeakHeight',0.6,'MinPeakDistance',round(0.45*fs));
+num_steps = numel(locs);
+
+alt_grad = [0; diff(alt)];
+stairs_onsets = find(diff([0; movmean(alt_grad,round(fs*2))>0.01])==1);
+flights = round(max(num_steps,length(stairs_onsets)*10)/12);
+
+MET_inst = 1 + 1.2*speed;
+kcal_sec = (MET_inst*3.5*weight_kg)/200/60;
+total_kcal = sum(kcal_sec)*dt;
+total_dist = sum(speed)*dt;
+
+metrics.steps=num_steps; metrics.flights=flights;
+metrics.calories_kcal=total_kcal; metrics.MET_mean=mean(MET_inst);
+metrics.distance_m=total_dist; metrics.duration_s=duration_s;
+
+figure('Color','w'); plot(lon,lat,'-r','LineWidth',2); hold on
+plot(lon(1),lat(1),'og','MarkerFaceColor','g','MarkerSize',10)
+plot(lon(end),lat(end),'ob','MarkerFaceColor','b','MarkerSize',10)
+axis equal; grid on; xlabel('Longitude'); ylabel('Latitude')
+title(sprintf('%s: %d steps, %.2f km, %.1f kcal',...
+    profileType,metrics.steps,metrics.distance_m/1000,metrics.calories_kcal))
+txt={sprintf('Duration %.1f min',duration_s/60),...
+    sprintf('Steps %d',metrics.steps),...
+    sprintf('Flights %d',metrics.flights),...
+    sprintf('Calories %.1f',metrics.calories_kcal),...
+    sprintf('Mean MET %.2f',metrics.MET_mean),...
+    sprintf('Distance %.1f m',metrics.distance_m)};
+annotation('textbox',[0.65 0.12 0.28 0.28],'String',txt,'FitBoxToText','on','BackgroundColor',[1 1 1 0.85]);
+fprintf('--- %s Summary ---\n',upper(profileType))
+disp(metrics)
+end
+
